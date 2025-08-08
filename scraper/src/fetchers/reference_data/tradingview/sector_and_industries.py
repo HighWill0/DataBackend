@@ -10,6 +10,7 @@ import os
 from datetime import datetime
 import json
 from pytz import timezone
+import logging
 
 # import pandas_market_calendars as mcal
 from tabulate import tabulate
@@ -68,7 +69,7 @@ def clean_colnames(df):
 
 
 def convert_number(value="2.92 T USD"):
-    if pd.isna(value) or value == "":
+    if pd.isna(value) or value == "" or value in ["—", "-", "−"]:
         return np.nan, None
 
     if isinstance(value, (int, float)):
@@ -88,6 +89,20 @@ def convert_number(value="2.92 T USD"):
         return number, currency
     return np.nan, None
 
+def fill_currency_nulls(df, currency_col='cur'):
+    """
+    Fill None/NaN values in currency column with the most frequent currency in the dataframe
+    """
+    if currency_col in df.columns:
+        # Get the most frequent currency (mode)
+        most_common_currency = df[currency_col].mode()
+        if len(most_common_currency) > 0:
+            fill_value = most_common_currency.iloc[0]
+            # Fill None and NaN values
+            df[currency_col] = df[currency_col].fillna(fill_value)
+            df[currency_col] = df[currency_col].replace([None], fill_value)
+            print(f"Filled missing currencies with: {fill_value}")
+    return df
 
 def clean_dash(
     df,
@@ -113,6 +128,11 @@ def clean_dash(
 
 
 def get_tradingview_sectors_by_country(country="usa"):
+    # Configure logging
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+    logger = logging.getLogger(__name__)
+    
+    logger.info(f"Starting to scrape sectors for country: {country}")
 
     chrome_options = Options()
     chrome_options.add_argument("--headless")
@@ -132,13 +152,17 @@ def get_tradingview_sectors_by_country(country="usa"):
     )
 
     url_sector = f"https://www.tradingview.com/markets/stocks-{country}/sectorandindustry-sector/"
+    logger.info(f"Constructed URL: {url_sector}")
 
     s = Service()
     driver = webdriver.Chrome(service=s, options=chrome_options)
     driver.set_window_size(1920, 1080)
+    logger.info("Chrome driver initialized successfully")
     df = pd.DataFrame()
     try:
+        logger.info(f"Navigating to URL: {url_sector}")
         driver.get(url_sector)
+        logger.info("Starting to click 'Load More' buttons to load all data")
         while True:
             try:
                 load_more = WebDriverWait(driver, 10).until(
@@ -150,6 +174,7 @@ def get_tradingview_sectors_by_country(country="usa"):
                     )
                 )
                 if load_more:
+                    logger.info("Found 'Load More' button, clicking it")
                     driver.execute_script(
                         "arguments[0].scrollIntoView(true);", load_more
                     )
@@ -159,8 +184,10 @@ def get_tradingview_sectors_by_country(country="usa"):
                 NoSuchElementException,
                 StaleElementReferenceException,
             ):
+                logger.info("No more 'Load More' button found. All data should be loaded.")
                 print("No more 'Load More' button found. All data should be loaded.")
                 break
+        logger.info("Extracting table headers")
         headers = driver.find_element(By.CLASS_NAME, "tableHead-RHkwFEqU")
         headers = headers.find_elements(By.TAG_NAME, "th")
         column_names = []
@@ -170,7 +197,11 @@ def get_tradingview_sectors_by_country(country="usa"):
                 header_text = header.get_attribute("data-field")
             if header_text:
                 column_names.append(header_text)
+        logger.info(f"Found {len(column_names)} columns: {column_names}")
+        
+        logger.info("Extracting table rows")
         rows = driver.find_elements(By.CLASS_NAME, "row-RdUXZpkv")
+        logger.info(f"Found {len(rows)} rows to process")
         row_keys = []
         cell_data_lists = []
         hrefs = []
@@ -215,24 +246,36 @@ def get_tradingview_sectors_by_country(country="usa"):
         )
 
         df["divyield(indicated)"] = df["divyield(indicated)"].apply(
-            lambda x: f"{x}%" if pd.notna(x) and "%" not in x else x
+            lambda x: f"{x}%" if pd.notna(x) and "%" not in str(x) else x
         )
 
+        logger.info("Converting divyield(indicated) to divyield_percent")
         df["divyield_percent"] = (
-            df["divyield(indicated)"].str.replace("%", "", regex=False).astype(float)
-            / 100
+            df["divyield(indicated)"].astype(str).str.replace("%", "", regex=False).replace('nan', np.nan)
         )
+        df["divyield_percent"] = pd.to_numeric(df["divyield_percent"], errors='coerce') / 100
+        logger.info(f"divyield_percent conversion completed. Sample values: {df['divyield_percent'].head()}")
 
-        df["rt"] = (
-            df["rt"].str.replace("%", "").str.replace("−", "-").astype(float) / 100
-        )
+        logger.info("Processing rt (return) column")
+        df["rt"] = df["rt"].str.replace("−", "-", regex=False).str.replace("%", "", regex=False)
+        
+        df["rt"] = df["rt"].replace(["-", ""], np.nan)
+        df["rt"] = pd.to_numeric(df["rt"], errors='coerce') / 100
+        logger.info(f"rt column processing completed. Sample values: {df['rt'].head()}")
 
+        logger.info("Processing volume column")
         df["volume"] = df["volume"].apply(lambda x: pd.Series(convert_number(x)[0]))
+        logger.info(f"volume column processing completed. Sample values: {df['volume'].head()}")
 
-        df = df.drop(columns=["divyield(indicated)"])
+        df.drop(columns=["divyield(indicated)"], inplace=True)
+
+        df = fill_currency_nulls(df, 'cur')
+        logger.info(f"Final DataFrame shape: {df.shape}")
+        logger.info("Closing driver and returning DataFrame")
         driver.quit()
         return df
     except Exception as e:
+        logger.error(f"Error occurred in get_tradingview_sectors_by_country: {str(e)}")
         print(f"Failed: {e}")
         driver.quit()
 
@@ -240,6 +283,11 @@ def get_tradingview_sectors_by_country(country="usa"):
 
 
 def get_tradingview_industries_by_country(country="usa"):
+    # Configure logging
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+    logger = logging.getLogger(__name__)
+    
+    logger.info(f"Starting to scrape industries for country: {country}")
 
     chrome_options = Options()
     chrome_options.add_argument("--headless")
@@ -341,28 +389,37 @@ def get_tradingview_industries_by_country(country="usa"):
         )
 
         df["divyield(indicated)"] = df["divyield(indicated)"].apply(
-            lambda x: f"{x}%" if pd.notna(x) and "%" not in x else x
+            lambda x: f"{x}%" if pd.notna(x) and "%" not in str(x) else x
         )
 
+        logger.info("Converting divyield(indicated) to divyield_percent in industries function")
         df["divyield_percent"] = (
-            df["divyield(indicated)"].str.replace("%", "", regex=False).astype(float)
-            / 100
+            df["divyield(indicated)"].astype(str).str.replace("%", "", regex=False).replace('nan', np.nan)
         )
-        df = df.drop(columns=["divyield(indicated)"])
+        df["divyield_percent"] = pd.to_numeric(df["divyield_percent"], errors='coerce') / 100
+        logger.info(f"divyield_percent conversion completed. Sample values: {df['divyield_percent'].head()}")
+        df.drop(columns=["divyield(indicated)"],inplace=True)
 
-        df["rt"] = (
-            df["rt"].str.replace("%", "").str.replace("−", "-").astype(float) / 100
-        )
+        logger.info("Processing rt (return) column in industries function")
+        df["rt"] = df["rt"].str.replace("−", "-", regex=False).str.replace("%", "", regex=False)
+        
+        df["rt"] = df["rt"].replace(["-", ""], np.nan)
+        df["rt"] = pd.to_numeric(df["rt"], errors='coerce') / 100
+        logger.info(f"rt column processing completed. Sample values: {df['rt'].head()}")
 
+        df = fill_currency_nulls(df, 'cur')
+
+        logger.info("Processing volume column in industries function")
         df["volume"] = df["volume"].apply(lambda x: pd.Series(convert_number(x)[0]))
+        logger.info(f"volume column processing completed. Sample values: {df['volume'].head()}")
+        logger.info(f"Final DataFrame shape: {df.shape}")
+        logger.info("Closing driver and returning DataFrame")
         driver.quit()
-
+        
         return df
     except Exception as e:
         print(f"Failed: {e}")
         driver.quit()
-
-        return df
 
 
 def get_tradingview_sectors_industries_components(

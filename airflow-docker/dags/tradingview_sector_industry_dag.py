@@ -159,7 +159,7 @@ def fetch_tradingview_sector_and_industry_by_list_country(list_countries, datase
     country_failed = []
     for country in list_countries:
         df = fetch_tradingview_sector_and_industry_by_country(country, dataset)
-        if df.empty:
+        if len(df) == 0:
             country_failed.append(country)
     if country_failed:
         print(f"Failed fetching at some country: {country_failed}")

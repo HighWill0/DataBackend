@@ -61,24 +61,43 @@ def transform_data():
     logging.info("Starting data transformation")
     data = cassandra_client.fetch_latest_data_by_title()
     list_data = list(data.items())
+    logging.info(f"Found {len(list_data)} items to process")
     for item in list_data:
         title = item[0]
+        logging.info(f"Processing title: {title}")
         data_loaded = json.loads(item[1]['data_crawled'])
+        logging.info(f"Data loaded for {title}, type: {type(data_loaded)}, length: {len(data_loaded) if isinstance(data_loaded, (list, dict)) else 'N/A'}")
+        
         if title == "Countries Data Coverage":
+            country_count = 0
             for region_data in data_loaded:
                 region = region_data.get('region', 'Unknown')
-                for country in region_data.get('countries', []):
+                countries_list = region_data.get('countries', [])
+                logging.info(f"Processing region: {region} with {len(countries_list)} countries")
+                
+                for country in countries_list:
                     data = {
                         'region': region,
                         'country': country.get('country'),
                         'data_market': country.get('data_market'),
                         'country_flag': country.get('country_flag')
                     }
+                    logging.debug(f"Inserting country data: {data}")
                     cassandra_client.insert_countries(data)
+                    country_count += 1
+            logging.info(f"Successfully inserted {country_count} countries for {title}")
+            
         elif title == "Exchanges Data Coverage":
+            exchange_count = 0
             for exchange_item in data_loaded:
-                for data in exchange_item.get('exchanges', []):
+                exchanges_list = exchange_item.get('exchanges', [])
+                logging.info(f"Processing exchange item with {len(exchanges_list)} exchanges")
+                print(exchanges_list)
+                for data in exchanges_list:
+                    logging.debug(f"Inserting exchange data: {data}")
                     cassandra_client.insert_exchanges(data)
+                    exchange_count += 1
+            logging.info(f"Successfully inserted {exchange_count} exchanges for {title}")
         else:
             logging.warning(f"Unknown title: {title}")
     logging.info("Data transformation complete")
@@ -90,19 +109,33 @@ def cleanup():
     cassandra_client.close()
 
 
-with DAG("web_scraping_dag", default_args=default_args, schedule_interval=None, catchup=False) as dag:
+with DAG("web_scraping_dag", default_args=default_args, schedule_interval=None, catchup=False
+
+) as dag:
     countries_task = PythonOperator(
         task_id="scraping_raw_countries",
         python_callable=lambda: fetch_and_store_data(
             countries_scraper, "Countries Data Coverage",
-            "https://www.tradingview.com/data-coverage/", "Countries Data Coverage")
+            "https://www.tradingview.com/data-coverage/", "Countries Data Coverage"),
+        retries=5,
+        retry_delay=timedelta(minutes=5),
+        execution_timeout=timedelta(minutes=120),
+        retry_exponential_backoff=True,
+        max_retry_delay=timedelta(minutes=60),
+        pool="default_pool",
     )
 
     exchanges_task = PythonOperator(
         task_id="scraping_raw_exchanges",
         python_callable=lambda: fetch_and_store_data(
             crawler_data_coverage, "Exchanges Data Coverage",
-            "https://www.tradingview.com/data-coverage/", "Exchanges Data Coverage")
+            "https://www.tradingview.com/data-coverage/", "Exchanges Data Coverage"),
+        retries=5,
+        retry_delay=timedelta(minutes=5),
+        execution_timeout=timedelta(minutes=120),
+        retry_exponential_backoff=True,
+        max_retry_delay=timedelta(minutes=60),
+        pool="default_pool",
     )
     
     transform_task = PythonOperator(

@@ -1,6 +1,7 @@
 from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.chrome.service import Service
+from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from webdriver_manager.chrome import ChromeDriverManager
@@ -11,15 +12,24 @@ from dotenv import load_dotenv
 import datetime
 import logging
 
-def setup_driver():
+def setup_driver(tradingview_path=None):
     """Initialize and return a Selenium WebDriver instance."""
-    options = webdriver.ChromeOptions()
-    options.add_argument("--headless")
+    
+    options = Options()
+    options = Options()
+    options.add_argument("--headless=new")  # Thử bỏ headless nếu cần debug
     options.add_argument("--no-sandbox")
     options.add_argument("--disable-dev-shm-usage")
     options.add_argument("--window-size=2560,1440")
+    options.add_argument("--disable-extensions")
     options.add_argument("--disable-gpu")
-    service = Service(ChromeDriverManager().install())
+    options.add_argument("--force-device-scale-factor=0.9")
+
+    # Bỏ duplicate flag sau, giữ 1 lần nếu cần
+    options.add_argument("--disable-blink-features=AutomationControlled")
+
+    options.add_argument("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
+    service = Service()
     return webdriver.Chrome(service=service, options=options)
 
 def scrape_tab(driver, tab_id, selector, is_economy=False):
@@ -129,7 +139,7 @@ def crawler_data_coverage():
         {"id": "Futures", "selector": ".rowWrap-qJcpoITA", "filename": "exchanges_futures"},
         {"id": "Forex", "selector": "#tab-region-Forex tbody tr", "filename": "exchanges_forex"},
         {"id": "Crypto", "selector": "#tab-region-Crypto tbody tr", "filename": "exchanges_crypto"},
-        {"id": "Economy", "selector": "#tab-region-Economy .economyTableRow-qJcpoITA", "filename": "exchanges_economy", "is_economy": True}
+        {"id": "Economy", "selector": "#tab-region-Economy economyTableRow-qJcpoITA", "filename": "exchanges_economy", "is_economy": True}
     ]
     exchange_data = []
 

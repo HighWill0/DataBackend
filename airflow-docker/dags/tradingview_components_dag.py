@@ -238,7 +238,7 @@ default_args = {
 
 
 #     start_task >> country_groups >> cleanup_task
-def check_if_country_processed(country, dataset, **context):
+def check_if_country_processed(country, dataset, to_process_task_id, to_skip_task_id, **context):
     """Kiểm tra xem quốc gia đã có components trong Cassandra chưa"""
     try:
         cassandra_client = CassandraClient()
@@ -248,13 +248,13 @@ def check_if_country_processed(country, dataset, **context):
 
         if existing_count > 0:
             logging.info(f"Country {country} already has components. Skipping...")
-            return f"skip_{clean_country_name(country)}_{dataset}"
+            return to_skip_task_id
         else:
             logging.info(f"Country {country} has no components yet. Proceeding...")
-            return f"get_{dataset}_components_{clean_country_name(country)}"
+            return to_process_task_id
     except Exception as e:
         logging.error(f"Error checking country {country}: {str(e)}")
-        return f"get_{dataset}_components_{clean_country_name(country)}"  # Tiếp tục xử lý nếu kiểm tra thất bại
+        return to_process_task_id  # Tiếp tục xử lý nếu kiểm tra thất bại
     finally:
         cassandra_client.close()
 
@@ -298,6 +298,8 @@ with DAG(
                             op_kwargs={
                                 "country": country,
                                 "dataset": dataset,
+                                "to_process_task_id": f"batch_{batch_idx}.{clean_country_name(country)}.get_{dataset}_components_{clean_country_name(country)}",
+                                "to_skip_task_id": f"batch_{batch_idx}.{clean_country_name(country)}.skip_{clean_country_name(country)}_{dataset}",
                             },
                             pool="default_pool",
                         )
